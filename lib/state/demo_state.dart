@@ -1,6 +1,7 @@
 import 'dart:math';
-
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
+import 'dart:async';
 
 /// ---------------------------------------------------------------------------
 /// DEMO STATE (mock data)
@@ -29,8 +30,9 @@ class AppLimit {
   int dailyLimitMin;
   final int usedMin;
 
-  double get fraction =>
-      dailyLimitMin == 0 ? 0.0 : (usedMin / dailyLimitMin).clamp(0.0, 1.0).toDouble();
+  double get fraction => dailyLimitMin == 0
+      ? 0.0
+      : (usedMin / dailyLimitMin).clamp(0.0, 1.0).toDouble();
 
   bool get reached => usedMin >= dailyLimitMin;
 
@@ -42,6 +44,26 @@ class ConsentEntry {
 
   final DateTime time;
   final String text;
+}
+
+class LocationData {
+  const LocationData({
+    required this.latitude,
+    required this.longitude,
+    required this.accuracy,
+    required this.speedKmh,
+    required this.direction,
+    required this.updatedAt,
+  });
+
+  final double latitude;
+  final double longitude;
+  final double accuracy;
+  final double speedKmh;
+  final double direction;
+  final DateTime updatedAt;
+
+  bool get isMoving => speedKmh > 1.5;
 }
 
 class DemoState extends ChangeNotifier {
@@ -159,15 +181,122 @@ class DemoState extends ChangeNotifier {
   }
 
   // ---- Location (always the child's choice) --------------------------------
+
   bool locationShared = true;
   int locationAgeMin = 5;
 
+  LocationData? currentLocation;
+  String locationError = '';
+  bool isTrackingLocation = false;
+  StreamSubscription<Position>? _locationSubscription;
+
+  double? _previousLatitude;
+  double? _previousLongitude;
+
   void setLocationShared(bool value) {
     locationShared = value;
+
+    if (!value) {
+      unawaited(_locationSubscription?.cancel());
+      _locationSubscription = null;
+      currentLocation = null;
+      isTrackingLocation = false;
+      locationError = '';
+      _previousLatitude = null;
+      _previousLongitude = null;
+    }
+
     _log(value
         ? '$childName turned location sharing on'
         : '$childName turned location sharing off');
+
     notifyListeners();
+  }
+
+  Future<void> startLocationTracking() async {
+    if (!locationShared) return;
+
+    try {
+      locationError = '';
+
+      bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
+
+      if (!serviceEnabled) {
+        locationError = 'Please enable location services.';
+        notifyListeners();
+        return;
+      }
+
+      LocationPermission permission = await Geolocator.checkPermission();
+
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        locationError = 'Location permission was not granted.';
+        notifyListeners();
+        return;
+      }
+
+      isTrackingLocation = true;
+      notifyListeners();
+
+      const settings = LocationSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 5,
+      );
+
+      await _locationSubscription?.cancel();
+
+      _locationSubscription = Geolocator.getPositionStream(
+        locationSettings: settings,
+      ).listen(
+        (Position position) {
+          if (!locationShared) return;
+
+          final previousLat = _previousLatitude;
+          final previousLon = _previousLongitude;
+
+          double direction = 0;
+
+          if (previousLat != null && previousLon != null) {
+            direction = Geolocator.bearingBetween(
+              previousLat,
+              previousLon,
+              position.latitude,
+              position.longitude,
+            );
+          }
+
+          final speedKmh = position.speed < 0.5 ? 0.0 : position.speed * 3.6;
+
+          currentLocation = LocationData(
+            latitude: position.latitude,
+            longitude: position.longitude,
+            accuracy: position.accuracy,
+            speedKmh: speedKmh,
+            direction: direction,
+            updatedAt: DateTime.now(),
+          );
+
+          _previousLatitude = position.latitude;
+          _previousLongitude = position.longitude;
+
+          notifyListeners();
+        },
+        onError: (error) {
+          locationError = 'Unable to receive GPS updates.';
+          isTrackingLocation = false;
+          notifyListeners();
+        },
+      );
+    } catch (e) {
+      locationError = 'Could not start location tracking.';
+      isTrackingLocation = false;
+      notifyListeners();
+    }
   }
 
   // ---- Screen sharing (consent flow) ---------------------------------------
@@ -176,7 +305,8 @@ class DemoState extends ChangeNotifier {
   Duration? lastShareDuration;
 
   void requestShare() {
-    if (shareStatus == ShareStatus.waiting || shareStatus == ShareStatus.active) {
+    if (shareStatus == ShareStatus.waiting ||
+        shareStatus == ShareStatus.active) {
       return;
     }
     shareStatus = ShareStatus.waiting;

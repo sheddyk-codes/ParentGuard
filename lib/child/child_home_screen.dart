@@ -206,7 +206,8 @@ class ChildHomeScreen extends StatelessWidget {
               AppCard(
                 child: Row(
                   children: [
-                    const Icon(Icons.bedtime_outlined, color: AppColors.blueDark),
+                    const Icon(Icons.bedtime_outlined,
+                        color: AppColors.blueDark),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Text(
@@ -227,12 +228,19 @@ class ChildHomeScreen extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: SwitchListTile(
                   value: demo.locationShared,
-                  onChanged: demo.setLocationShared,
+                  onChanged: (value) {
+                    demo.setLocationShared(value);
+
+                    if (value) {
+                      demo.startLocationTracking();
+                    }
+                  },
                   title: const Text(
                     'Share my location with my parent',
                     style: TextStyle(fontWeight: FontWeight.w700),
                   ),
-                  subtitle: const Text('Optional. You can turn this off any time.'),
+                  subtitle:
+                      const Text('Optional. You can turn this off any time.'),
                 ),
               ),
 
